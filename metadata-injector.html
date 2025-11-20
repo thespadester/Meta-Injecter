@@ -133,7 +133,7 @@
       overflow-y: auto;
       font-family: monospace;
       font-size: 0.8rem;
-      display: none; /* Hidden until active */
+      display: none;
     }
     .log-entry { margin-bottom: 4px; border-bottom: 1px solid #374151; padding-bottom: 2px; }
     .log-success { color: #34d399; }
@@ -201,7 +201,7 @@
     <p class="description">
       <strong>Step 1:</strong> Upload an Excel file with columns named <code>Filename</code> and <code>Description</code>.<br>
       <strong>Step 2:</strong> Select the folder containing your RoboHelp HTML files.<br>
-      <strong>Step 3:</strong> Download a ZIP containing only the modified files.
+      <strong>Step 3:</strong> Download a ZIP containing only the modified files, preserving folder structure.
     </p>
 
     <div class="form-group">
@@ -239,9 +239,9 @@
     const progressFill = document.getElementById('progressFill');
 
     // --- State ---
-    let excelData = []; // Will hold [{Filename: "topic.htm", Description: "..."}]
-    let folderFiles = []; // Will hold the FileList
-    
+    let excelData = []; // [{filename: "...", description: "..."}]
+    let folderFiles = []; // File[]
+
     // --- 1. Handle Excel Upload (SheetJS) ---
     excelInput.addEventListener('change', async (e) => {
       const file = e.target.files[0];
@@ -253,10 +253,9 @@
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
         
-        // Convert to JSON
         const rawJson = XLSX.utils.sheet_to_json(worksheet);
         
-        // Normalize Keys (Lower case keys to avoid "Filename" vs "fileName" issues)
+        // Normalize Keys to lowercase
         excelData = rawJson.map(row => {
           const newRow = {};
           Object.keys(row).forEach(key => {
@@ -265,7 +264,6 @@
           return newRow;
         });
 
-        // Validation check
         if (excelData.length > 0 && (!excelData[0].filename || !excelData[0].description)) {
           excelStatus.textContent = "⚠️ Warning: Columns 'Filename' and 'Description' not found.";
           excelStatus.className = 'file-status';
@@ -284,7 +282,6 @@
     folderInput.addEventListener('change', (e) => {
       if (e.target.files.length > 0) {
         folderFiles = Array.from(e.target.files);
-        // Filter only HTM/HTML files for counting
         const htmlCount = folderFiles.filter(f => f.name.match(/\.html?$/i)).length;
         folderStatus.textContent = `✅ Detected ${e.target.files.length} files (${htmlCount} HTML files).`;
         folderStatus.className = 'file-status loaded';
@@ -303,16 +300,15 @@
       logContainer.style.display = 'block';
       logContainer.innerHTML = '';
       progressWrapper.style.display = 'block';
-      
+      progressFill.style.width = '0%';
+
       const zip = new JSZip();
-      let processedCount = 0;
       let matchCount = 0;
 
-      // Create a quick lookup map from Excel data:  "filename.htm" -> "Description text"
       const descriptionMap = {};
       excelData.forEach(row => {
-        if(row.filename && row.description) {
-           descriptionMap[row.filename.trim()] = row.description;
+        if (row.filename && row.description) {
+          descriptionMap[row.filename.toString().trim()] = row.description.toString();
         }
       });
 
@@ -322,46 +318,40 @@
         const file = folderFiles[i];
         const fileName = file.name;
 
-        // Update Progress Bar
         const percent = Math.round(((i + 1) / totalFiles) * 100);
         progressFill.style.width = `${percent}%`;
 
-        // Only process HTML files that exist in our Excel Map
         if (fileName.match(/\.html?$/i) && descriptionMap[fileName]) {
           try {
             const text = await readFileAsText(file);
             const newDesc = descriptionMap[fileName];
             const updatedHtml = injectMetaDescription(text, newDesc);
-            
-            // Add to Zip (using the relative path to maintain folder structure if desired, 
-            // or just flat. Here we use webkitRelativePath to be safe, or just name).
-            // For simplicity in this tool, we just flatten valid files into the zip root
-            // or use the filename.
-            zip.file(fileName, updatedHtml);
-            
-            log(`Matched & Injected: ${fileName}`, 'success');
+
+            // Preserve exact subfolder structure in ZIP
+            const relativePath = file.webkitRelativePath || fileName;
+            zip.file(relativePath, updatedHtml);
+
+            log(`Matched & Injected: ${relativePath}`, 'success');
             matchCount++;
           } catch (err) {
+            console.error(err);
             log(`Error processing ${fileName}`, 'error');
           }
         } else {
-            // Optional: Log skips (commented out to keep log clean)
-            // log(`Skipped: ${fileName} (No match or not HTML)`, 'skip');
+          // Optional: log skipped files
+          // log(`Skipped: ${fileName} (No match or not HTML)`, 'skip');
         }
-        processedCount++;
-        
-        // Small delay to allow UI to update
-        if (i % 10 === 0) await new Promise(r => setTimeout(r, 0)); 
+
+        if (i % 10 === 0) await new Promise(r => setTimeout(r, 0));
       }
 
-      // Generate and Download Zip
       if (matchCount > 0) {
         log(`\nGenerating ZIP for ${matchCount} files...`, 'success');
         const content = await zip.generateAsync({ type: "blob" });
         saveAs(content, "updated_robohelp_files.zip");
         processBtn.textContent = "✅ Done! Downloading...";
       } else {
-        log("No matches found between Excel filenames and Folder files.", 'error');
+        log("No matches found between Excel filenames and folder files.", 'error');
         processBtn.textContent = "❌ No Matches Found";
       }
       
@@ -387,48 +377,70 @@
       });
     }
 
-    /**
-     * Same injection logic as previous version
-     */
-    function injectMetaDescription(htmlString, description) {
-      let doctypeMatch = htmlString.match(/^\s*<!DOCTYPE[^>]*>/i);
-      const doctype = doctypeMatch ? doctypeMatch[0] + '\n' : '';
-
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(htmlString, 'text/html');
-
-      let head = doc.querySelector('head');
-      if (!head) {
-        head = doc.createElement('head');
-        const htmlEl = doc.documentElement || doc.getElementsByTagName('html')[0];
-        if (htmlEl.firstChild) htmlEl.insertBefore(head, htmlEl.firstChild);
-        else htmlEl.appendChild(head);
-      }
-
-      let meta = head.querySelector('meta[name="description"]');
-      if (!meta) {
-        meta = doc.createElement('meta');
-        meta.setAttribute('name', 'description');
-        const charsetMeta = head.querySelector('meta[charset]');
-        if (charsetMeta && charsetMeta.nextSibling) head.insertBefore(meta, charsetMeta.nextSibling);
-        else if (charsetMeta) head.appendChild(meta);
-        else head.insertBefore(meta, head.firstChild);
-      }
-
-      meta.setAttribute('content', description);
-      const htmlEl = doc.documentElement;
-      const serialized = '<html' + getAttributesString(htmlEl) + '>' + htmlEl.innerHTML + '</html>';
-      return doctype + serialized;
+    function escapeAttrValue(value) {
+      return value
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
     }
 
-    function getAttributesString(el) {
-      if (!el || !el.attributes || !el.attributes.length) return '';
-      let attrs = [];
-      for (let i = 0; i < el.attributes.length; i++) {
-        const attr = el.attributes[i];
-        attrs.push(` ${attr.name}="${attr.value}"`);
+    /**
+     * Pure string-based injection:
+     * - If <meta name="description"...> exists, replace whole tag.
+     * - Else insert a new <meta name="description" ... /> into <head>.
+     * - Always self-closing: <meta ... />
+     * - Leaves rest of file untouched.
+     */
+    function injectMetaDescription(htmlString, description) {
+      const escapedDesc = escapeAttrValue(description);
+      const newMetaTag = `<meta name="description" content="${escapedDesc}" />`;
+
+      // Find full <head>...</head> block
+      const headRegex = /<head[^>]*>[\s\S]*?<\/head>/i;
+      const headMatch = htmlString.match(headRegex);
+
+      if (headMatch) {
+        let headBlock = headMatch[0];
+
+        // Look for existing meta description
+        const metaDescRegex = /<meta\b[^>]*\bname\s*=\s*(?:"description"|'description'|description)\b[^>]*>/i;
+
+        if (metaDescRegex.test(headBlock)) {
+          // Replace existing description tag entirely
+          headBlock = headBlock.replace(metaDescRegex, newMetaTag);
+        } else {
+          // Insert new meta description
+          const charsetRegex = /<meta\b[^>]*charset[^>]*>/i;
+          const charsetMatch = headBlock.match(charsetRegex);
+          if (charsetMatch) {
+            const insertPos = headBlock.indexOf(charsetMatch[0]) + charsetMatch[0].length;
+            headBlock = headBlock.slice(0, insertPos) + '\n    ' + newMetaTag + headBlock.slice(insertPos);
+          } else {
+            const headOpenMatch = headBlock.match(/<head[^>]*>/i);
+            if (headOpenMatch) {
+              const insertPos = headBlock.indexOf(headOpenMatch[0]) + headOpenMatch[0].length;
+              headBlock = headBlock.slice(0, insertPos) + '\n    ' + newMetaTag + headBlock.slice(insertPos);
+            }
+          }
+        }
+
+        // Replace the original head block with the updated one
+        return htmlString.replace(headRegex, headBlock);
       }
-      return attrs.join('');
+
+      // If there's no <head>, create one before <body>
+      const bodyRegex = /<body[^>]*>/i;
+      const bodyMatch = htmlString.match(bodyRegex);
+      const headBlockFallback = `<head>\n    ${newMetaTag}\n</head>\n`;
+
+      if (bodyMatch) {
+        const insertPos = htmlString.indexOf(bodyMatch[0]);
+        return htmlString.slice(0, insertPos) + headBlockFallback + htmlString.slice(insertPos);
+      }
+
+      // Fallback: prepend head to entire document
+      return headBlockFallback + htmlString;
     }
   </script>
 </body>
