@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoboHelp Meta Injector (Excel + Folder)</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+
+  <style>
+    :root {
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --bg-gradient: linear-gradient(135deg, #e0e7ff 0%, #f3f4f6 100%);
+      --surface: #ffffff;
+      --text-main: #1f2937;
+      --text-muted: #6b7280;
+      --border: #e5e7eb;
+      --radius: 12px;
+      --shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+      --error: #ef4444;
+      --success: #10b981;
+    }
+
+    body {
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-gradient);
+      color: var(--text-main);
+      padding: 2rem;
+      box-sizing: border-box;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 700px;
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 2.5rem;
+      box-shadow: var(--shadow);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+    }
+
+    h1 {
+      margin: 0 0 0.5rem 0;
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #111827;
+    }
+
+    .description {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+    }
+
+    code {
+      background: #f3f4f6;
+      padding: 0.2em 0.4em;
+      border-radius: 4px;
+      font-size: 0.85em;
+      color: #c026d3;
+      font-family: monospace;
+    }
+
+    .form-group {
+      margin-bottom: 1.5rem;
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+      font-size: 0.9rem;
+      color: #374151;
+    }
+
+    /* File Input Styling */
+    input[type="file"] {
+      display: block;
+      width: 100%;
+      padding: 0.5rem;
+      font-size: 0.9rem;
+      border: 1px dashed #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      cursor: pointer;
+      transition: border-color 0.2s;
+      box-sizing: border-box;
+    }
+    input[type="file"]:hover {
+      border-color: var(--primary);
+    }
+    input[type="file"]::file-selector-button {
+      margin-right: 1rem;
+      padding: 0.5rem 1rem;
+      border: none;
+      background: #e0e7ff;
+      color: var(--primary);
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    input[type="file"]::file-selector-button:hover {
+      background: #c7d2fe;
+    }
+
+    /* Status & Log Area */
+    .file-status {
+      font-size: 0.85rem;
+      margin-top: 0.5rem;
+      color: var(--text-muted);
+    }
+    .file-status.loaded { color: var(--success); font-weight: 600; }
+    
+    .log-container {
+      margin-top: 1.5rem;
+      background: #1f2937;
+      color: #f3f4f6;
+      padding: 1rem;
+      border-radius: 8px;
+      height: 150px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 0.8rem;
+      display: none; /* Hidden until active */
+    }
+    .log-entry { margin-bottom: 4px; border-bottom: 1px solid #374151; padding-bottom: 2px; }
+    .log-success { color: #34d399; }
+    .log-skip { color: #9ca3af; }
+    .log-error { color: #f87171; }
+
+    /* Button Styles */
+    button#processBtn {
+      width: 100%;
+      padding: 0.875rem;
+      font-size: 1rem;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      background: var(--primary);
+      color: white;
+      font-weight: 600;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 0.5rem;
+      transition: all 0.2s ease;
+      box-shadow: 0 4px 6px -1px rgba(99, 102, 241, 0.4);
+      margin-top: 2rem;
+    }
+
+    button#processBtn:hover:not(:disabled) {
+      background: var(--primary-hover);
+      transform: translateY(-1px);
+    }
+
+    button#processBtn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    button:disabled {
+      background: #cbd5e1;
+      cursor: not-allowed;
+      box-shadow: none;
+      opacity: 0.7;
+    }
+
+    /* Progress Bar */
+    .progress-bar-wrapper {
+      height: 6px;
+      background: #e5e7eb;
+      border-radius: 3px;
+      margin-top: 1rem;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      background: var(--success);
+      width: 0%;
+      transition: width 0.3s ease;
+    }
+
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h1>Batch Meta Injector</h1>
+    <p class="description">
+      <strong>Step 1:</strong> Upload an Excel file with columns named <code>Filename</code> and <code>Description</code>.<br>
+      <strong>Step 2:</strong> Select the folder containing your RoboHelp HTML files.<br>
+      <strong>Step 3:</strong> Download a ZIP containing only the modified files.
+    </p>
+
+    <div class="form-group">
+      <label for="excelInput">1. Upload Excel Map (.xlsx)</label>
+      <input type="file" id="excelInput" accept=".xlsx, .xls">
+      <div id="excelStatus" class="file-status"></div>
+    </div>
+
+    <div class="form-group">
+      <label for="folderInput">2. Select HTML Folder</label>
+      <input type="file" id="folderInput" webkitdirectory directory multiple>
+      <div id="folderStatus" class="file-status"></div>
+    </div>
+
+    <button id="processBtn" disabled>
+      🚀 Process Files & Download ZIP
+    </button>
+
+    <div class="progress-bar-wrapper" id="progressWrapper">
+      <div class="progress-bar-fill" id="progressFill"></div>
+    </div>
+
+    <div class="log-container" id="logContainer"></div>
+  </div>
+
+  <script>
+    // --- DOM Elements ---
+    const excelInput = document.getElementById('excelInput');
+    const folderInput = document.getElementById('folderInput');
+    const processBtn = document.getElementById('processBtn');
+    const excelStatus = document.getElementById('excelStatus');
+    const folderStatus = document.getElementById('folderStatus');
+    const logContainer = document.getElementById('logContainer');
+    const progressWrapper = document.getElementById('progressWrapper');
+    const progressFill = document.getElementById('progressFill');
+
+    // --- State ---
+    let excelData = []; // Will hold [{Filename: "topic.htm", Description: "..."}]
+    let folderFiles = []; // Will hold the FileList
+    
+    // --- 1. Handle Excel Upload (SheetJS) ---
+    excelInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      try {
+        const data = await file.arrayBuffer();
+        const workbook = XLSX.read(data);
+        const firstSheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[firstSheetName];
+        
+        // Convert to JSON
+        const rawJson = XLSX.utils.sheet_to_json(worksheet);
+        
+        // Normalize Keys (Lower case keys to avoid "Filename" vs "fileName" issues)
+        excelData = rawJson.map(row => {
+          const newRow = {};
+          Object.keys(row).forEach(key => {
+            newRow[key.trim().toLowerCase()] = row[key];
+          });
+          return newRow;
+        });
+
+        // Validation check
+        if (excelData.length > 0 && (!excelData[0].filename || !excelData[0].description)) {
+          excelStatus.textContent = "⚠️ Warning: Columns 'Filename' and 'Description' not found.";
+          excelStatus.className = 'file-status';
+        } else {
+          excelStatus.textContent = `✅ Loaded ${excelData.length} rows from Excel.`;
+          excelStatus.className = 'file-status loaded';
+        }
+        updateBtn();
+      } catch (err) {
+        console.error(err);
+        excelStatus.textContent = "❌ Error reading Excel file.";
+      }
+    });
+
+    // --- 2. Handle Folder Upload ---
+    folderInput.addEventListener('change', (e) => {
+      if (e.target.files.length > 0) {
+        folderFiles = Array.from(e.target.files);
+        // Filter only HTM/HTML files for counting
+        const htmlCount = folderFiles.filter(f => f.name.match(/\.html?$/i)).length;
+        folderStatus.textContent = `✅ Detected ${e.target.files.length} files (${htmlCount} HTML files).`;
+        folderStatus.className = 'file-status loaded';
+      }
+      updateBtn();
+    });
+
+    function updateBtn() {
+      processBtn.disabled = !(excelData.length > 0 && folderFiles.length > 0);
+    }
+
+    // --- 3. Process Logic ---
+    processBtn.addEventListener('click', async () => {
+      processBtn.disabled = true;
+      processBtn.textContent = "Processing...";
+      logContainer.style.display = 'block';
+      logContainer.innerHTML = '';
+      progressWrapper.style.display = 'block';
+      
+      const zip = new JSZip();
+      let processedCount = 0;
+      let matchCount = 0;
+
+      // Create a quick lookup map from Excel data:  "filename.htm" -> "Description text"
+      const descriptionMap = {};
+      excelData.forEach(row => {
+        if(row.filename && row.description) {
+           descriptionMap[row.filename.trim()] = row.description;
+        }
+      });
+
+      const totalFiles = folderFiles.length;
+
+      for (let i = 0; i < totalFiles; i++) {
+        const file = folderFiles[i];
+        const fileName = file.name;
+
+        // Update Progress Bar
+        const percent = Math.round(((i + 1) / totalFiles) * 100);
+        progressFill.style.width = `${percent}%`;
+
+        // Only process HTML files that exist in our Excel Map
+        if (fileName.match(/\.html?$/i) && descriptionMap[fileName]) {
+          try {
+            const text = await readFileAsText(file);
+            const newDesc = descriptionMap[fileName];
+            const updatedHtml = injectMetaDescription(text, newDesc);
+            
+            // Add to Zip (using the relative path to maintain folder structure if desired, 
+            // or just flat. Here we use webkitRelativePath to be safe, or just name).
+            // For simplicity in this tool, we just flatten valid files into the zip root
+            // or use the filename.
+            zip.file(fileName, updatedHtml);
+            
+            log(`Matched & Injected: ${fileName}`, 'success');
+            matchCount++;
+          } catch (err) {
+            log(`Error processing ${fileName}`, 'error');
+          }
+        } else {
+            // Optional: Log skips (commented out to keep log clean)
+            // log(`Skipped: ${fileName} (No match or not HTML)`, 'skip');
+        }
+        processedCount++;
+        
+        // Small delay to allow UI to update
+        if (i % 10 === 0) await new Promise(r => setTimeout(r, 0)); 
+      }
+
+      // Generate and Download Zip
+      if (matchCount > 0) {
+        log(`\nGenerating ZIP for ${matchCount} files...`, 'success');
+        const content = await zip.generateAsync({ type: "blob" });
+        saveAs(content, "updated_robohelp_files.zip");
+        processBtn.textContent = "✅ Done! Downloading...";
+      } else {
+        log("No matches found between Excel filenames and Folder files.", 'error');
+        processBtn.textContent = "❌ No Matches Found";
+      }
+      
+      processBtn.disabled = false;
+    });
+
+    // --- Helpers ---
+
+    function log(msg, type) {
+      const div = document.createElement('div');
+      div.className = `log-entry log-${type}`;
+      div.textContent = msg;
+      logContainer.appendChild(div);
+      logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    function readFileAsText(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = (e) => reject(e);
+        reader.readAsText(file);
+      });
+    }
+
+    /**
+     * Same injection logic as previous version
+     */
+    function injectMetaDescription(htmlString, description) {
+      let doctypeMatch = htmlString.match(/^\s*<!DOCTYPE[^>]*>/i);
+      const doctype = doctypeMatch ? doctypeMatch[0] + '\n' : '';
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlString, 'text/html');
+
+      let head = doc.querySelector('head');
+      if (!head) {
+        head = doc.createElement('head');
+        const htmlEl = doc.documentElement || doc.getElementsByTagName('html')[0];
+        if (htmlEl.firstChild) htmlEl.insertBefore(head, htmlEl.firstChild);
+        else htmlEl.appendChild(head);
+      }
+
+      let meta = head.querySelector('meta[name="description"]');
+      if (!meta) {
+        meta = doc.createElement('meta');
+        meta.setAttribute('name', 'description');
+        const charsetMeta = head.querySelector('meta[charset]');
+        if (charsetMeta && charsetMeta.nextSibling) head.insertBefore(meta, charsetMeta.nextSibling);
+        else if (charsetMeta) head.appendChild(meta);
+        else head.insertBefore(meta, head.firstChild);
+      }
+
+      meta.setAttribute('content', description);
+      const htmlEl = doc.documentElement;
+      const serialized = '<html' + getAttributesString(htmlEl) + '>' + htmlEl.innerHTML + '</html>';
+      return doctype + serialized;
+    }
+
+    function getAttributesString(el) {
+      if (!el || !el.attributes || !el.attributes.length) return '';
+      let attrs = [];
+      for (let i = 0; i < el.attributes.length; i++) {
+        const attr = el.attributes[i];
+        attrs.push(` ${attr.name}="${attr.value}"`);
+      }
+      return attrs.join('');
+    }
+  </script>
+</body>
+</html>
