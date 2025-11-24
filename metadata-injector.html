@@ -84,7 +84,6 @@
       color: #374151;
     }
 
-    /* File Input Styling */
     input[type="file"] {
       display: block;
       width: 100%;
@@ -115,7 +114,6 @@
       background: #c7d2fe;
     }
 
-    /* Status & Log Area */
     .file-status {
       font-size: 0.85rem;
       margin-top: 0.5rem;
@@ -140,7 +138,6 @@
     .log-skip { color: #9ca3af; }
     .log-error { color: #f87171; }
 
-    /* Button Styles */
     button#processBtn {
       width: 100%;
       padding: 0.875rem;
@@ -176,7 +173,6 @@
       opacity: 0.7;
     }
 
-    /* Progress Bar */
     .progress-bar-wrapper {
       height: 6px;
       background: #e5e7eb;
@@ -199,7 +195,7 @@
   <div class="container">
     <h1>Batch Meta Injector</h1>
     <p class="description">
-      <strong>Step 1:</strong> Upload an Excel file with columns named <code>Filename</code> and <code>Description</code>.<br>
+      <strong>Step 1:</strong> Upload an Excel file with columns named <code>Filename</code> and <code>Description</code> (Filename may omit <code>.htm</code>/<code>.html</code>).<br>
       <strong>Step 2:</strong> Select the folder containing your RoboHelp HTML files.<br>
       <strong>Step 3:</strong> Download a ZIP containing only the modified files, preserving folder structure.
     </p>
@@ -228,7 +224,6 @@
   </div>
 
   <script>
-    // --- DOM Elements ---
     const excelInput = document.getElementById('excelInput');
     const folderInput = document.getElementById('folderInput');
     const processBtn = document.getElementById('processBtn');
@@ -238,11 +233,9 @@
     const progressWrapper = document.getElementById('progressWrapper');
     const progressFill = document.getElementById('progressFill');
 
-    // --- State ---
-    let excelData = []; // [{filename: "...", description: "..."}]
-    let folderFiles = []; // File[]
+    let excelData = [];
+    let folderFiles = [];
 
-    // --- 1. Handle Excel Upload (SheetJS) ---
     excelInput.addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -255,7 +248,6 @@
         
         const rawJson = XLSX.utils.sheet_to_json(worksheet);
         
-        // Normalize Keys to lowercase
         excelData = rawJson.map(row => {
           const newRow = {};
           Object.keys(row).forEach(key => {
@@ -278,7 +270,6 @@
       }
     });
 
-    // --- 2. Handle Folder Upload ---
     folderInput.addEventListener('change', (e) => {
       if (e.target.files.length > 0) {
         folderFiles = Array.from(e.target.files);
@@ -293,7 +284,17 @@
       processBtn.disabled = !(excelData.length > 0 && folderFiles.length > 0);
     }
 
-    // --- 3. Process Logic ---
+    // Normalize like: remove path, strip .htm/.html, lowercase
+    function normalizeName(name) {
+      if (!name) return '';
+      let n = String(name).trim().toLowerCase();
+      const slashPos = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
+      if (slashPos !== -1) n = n.slice(slashPos + 1);
+      if (n.endsWith('.html')) n = n.slice(0, -5);
+      else if (n.endsWith('.htm')) n = n.slice(0, -4);
+      return n;
+    }
+
     processBtn.addEventListener('click', async () => {
       processBtn.disabled = true;
       processBtn.textContent = "Processing...";
@@ -305,10 +306,14 @@
       const zip = new JSZip();
       let matchCount = 0;
 
+      // Build map: normalized filename -> description
       const descriptionMap = {};
       excelData.forEach(row => {
         if (row.filename && row.description) {
-          descriptionMap[row.filename.toString().trim()] = row.description.toString();
+          const key = normalizeName(row.filename);
+          if (key) {
+            descriptionMap[key] = row.description.toString();
+          }
         }
       });
 
@@ -317,29 +322,31 @@
       for (let i = 0; i < totalFiles; i++) {
         const file = folderFiles[i];
         const fileName = file.name;
-
         const percent = Math.round(((i + 1) / totalFiles) * 100);
         progressFill.style.width = `${percent}%`;
 
-        if (fileName.match(/\.html?$/i) && descriptionMap[fileName]) {
-          try {
-            const text = await readFileAsText(file);
-            const newDesc = descriptionMap[fileName];
-            const updatedHtml = injectMetaDescription(text, newDesc);
+        if (fileName.match(/\.html?$/i)) {
+          const key = normalizeName(fileName);
+          const desc = descriptionMap[key];
 
-            // Preserve exact subfolder structure in ZIP
-            const relativePath = file.webkitRelativePath || fileName;
-            zip.file(relativePath, updatedHtml);
+          if (desc) {
+            try {
+              const text = await readFileAsText(file);
+              const updatedHtml = injectMetaDescription(text, desc);
 
-            log(`Matched & Injected: ${relativePath}`, 'success');
-            matchCount++;
-          } catch (err) {
-            console.error(err);
-            log(`Error processing ${fileName}`, 'error');
+              const relativePath = file.webkitRelativePath || fileName;
+              zip.file(relativePath, updatedHtml);
+
+              log(`Matched & Injected: ${relativePath} (key: "${key}")`, 'success');
+              matchCount++;
+            } catch (err) {
+              console.error(err);
+              log(`Error processing ${fileName}`, 'error');
+            }
+          } else {
+            // Optional: log skipped unmatched files
+            // log(`Skipped (no Excel match): ${file.webkitRelativePath || fileName}`, 'skip');
           }
-        } else {
-          // Optional: log skipped files
-          // log(`Skipped: ${fileName} (No match or not HTML)`, 'skip');
         }
 
         if (i % 10 === 0) await new Promise(r => setTimeout(r, 0));
@@ -357,8 +364,6 @@
       
       processBtn.disabled = false;
     });
-
-    // --- Helpers ---
 
     function log(msg, type) {
       const div = document.createElement('div');
@@ -385,32 +390,21 @@
         .replace(/>/g, '&gt;');
     }
 
-    /**
-     * Pure string-based injection:
-     * - If <meta name="description"...> exists, replace whole tag.
-     * - Else insert a new <meta name="description" ... /> into <head>.
-     * - Always self-closing: <meta ... />
-     * - Leaves rest of file untouched.
-     */
     function injectMetaDescription(htmlString, description) {
       const escapedDesc = escapeAttrValue(description);
       const newMetaTag = `<meta name="description" content="${escapedDesc}" />`;
 
-      // Find full <head>...</head> block
       const headRegex = /<head[^>]*>[\s\S]*?<\/head>/i;
       const headMatch = htmlString.match(headRegex);
 
       if (headMatch) {
         let headBlock = headMatch[0];
 
-        // Look for existing meta description
         const metaDescRegex = /<meta\b[^>]*\bname\s*=\s*(?:"description"|'description'|description)\b[^>]*>/i;
 
         if (metaDescRegex.test(headBlock)) {
-          // Replace existing description tag entirely
           headBlock = headBlock.replace(metaDescRegex, newMetaTag);
         } else {
-          // Insert new meta description
           const charsetRegex = /<meta\b[^>]*charset[^>]*>/i;
           const charsetMatch = headBlock.match(charsetRegex);
           if (charsetMatch) {
@@ -425,11 +419,9 @@
           }
         }
 
-        // Replace the original head block with the updated one
         return htmlString.replace(headRegex, headBlock);
       }
 
-      // If there's no <head>, create one before <body>
       const bodyRegex = /<body[^>]*>/i;
       const bodyMatch = htmlString.match(bodyRegex);
       const headBlockFallback = `<head>\n    ${newMetaTag}\n</head>\n`;
@@ -439,7 +431,6 @@
         return htmlString.slice(0, insertPos) + headBlockFallback + htmlString.slice(insertPos);
       }
 
-      // Fallback: prepend head to entire document
       return headBlockFallback + htmlString;
     }
   </script>
